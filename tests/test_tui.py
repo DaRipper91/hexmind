@@ -366,7 +366,8 @@ def test_sleeping_from_the_roster_takes_the_model_out_of_the_room():
     asyncio.run(go())
 
 
-def test_waking_from_the_roster_puts_the_model_back():
+def test_waking_from_the_roster_puts_the_model_back(available_models):
+    available_models(["claude", "agy", "big-pickle"])
     async def go():
         app = _team_app()
         async with app.run_test(size=(120, 40)) as pilot:
@@ -380,7 +381,8 @@ def test_waking_from_the_roster_puts_the_model_back():
     asyncio.run(go())
 
 
-def test_promoting_a_model_to_lead_from_the_roster():
+def test_promoting_a_model_to_lead_from_the_roster(available_models):
+    available_models(["claude", "agy", "big-pickle"])
     async def go():
         app = _team_app()
         async with app.run_test(size=(120, 40)) as pilot:

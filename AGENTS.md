@@ -29,16 +29,13 @@ python3 -m ruff check .                                # no committed config; co
 - Always run the **full** suite: `tests/test_mobile_tui.py` asserts no widget overflows the
   terminal, so a new control in a narrow bar can break at 40 columns.
 
-## Known test failures — environment-dependent, do not chase
+## Test hermeticity
 
-`tests/test_team.py::test_wake_puts_it_back` and `::test_sleep_and_wake_commands_round_trip`
-hard-code `ling-flash` and do **not** mock `Registry.available()`. `/wake` re-checks availability
-by design, so both fail on any machine where `ling-flash` (opencode model
-`ling-3.0-flash-fin-free`) is not reachable — including this one. This is pre-existing (the test
-file is an ancestor of `main`), not a regression. The sibling refusal test monkeypatches
-`REGISTRY.available`; copy that pattern instead of "fixing" the registry.
-
-Baseline without ling-flash: **725 passed, 2 failed, 727 collected.**
+All tests in `tests/` are hermetic and must pass on a clean CI runner with zero agent CLIs on
+`$PATH` (**814 passed, 0 failed**). Whenever a test calls `wake()`, `set_lead()`, or CLI entry
+points that check installed models, pin availability via the `available_models` fixture in
+`tests/conftest.py` (never leave an unmocked dependency on local CLIs, and patch `cli.available`
+for `hexmind.__main__` tests).
 
 ## Source of truth and layout
 

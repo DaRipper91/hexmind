@@ -213,7 +213,8 @@ def test_the_lead_cannot_be_slept_out_from_under_the_room():
 
 # ---------- leader ----------
 
-def test_lead_can_change_mid_session():
+def test_lead_can_change_mid_session(available_models):
+    available_models(["claude", "agy", "nemotron-ultra", "big-pickle"])
     orch, events = make()
     orch.set_lead("nemotron-ultra")
     assert orch.lead == "nemotron-ultra"
@@ -228,7 +229,8 @@ def test_a_text_only_model_cannot_be_lead():
         orch.set_lead(text_only)
 
 
-def test_promoting_an_asleep_model_wakes_it():
+def test_promoting_an_asleep_model_wakes_it(available_models):
+    available_models(["claude", "agy", "big-pickle"])
     orch, _ = make()
     orch.sleep("big-pickle")
 
@@ -290,7 +292,8 @@ def test_sleep_command_on_a_busy_model_explains_instead_of_crashing():
     assert "big-pickle" in orch.members
 
 
-def test_lead_command_switches_and_reports():
+def test_lead_command_switches_and_reports(available_models):
+    available_models(["claude", "agy", "nemotron-ultra"])
     orch, _ = make()
     reply = asyncio.run(command(orch, "/lead nemotron-ultra"))
     assert "is the lead now" in reply

@@ -127,7 +127,7 @@ def test_no_hcom_notice_for_the_direct_backend(monkeypatch, tmp_path, capsys):
 
 
 def test_text_only_lead_is_refused_before_anything_starts(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr("hexmind.backends.available", lambda members: ["claude", "qwen"])
+    monkeypatch.setattr(cli, "available", lambda members: ["claude", "qwen"])
     monkeypatch.setattr(sys, "argv", ["hexmind", "--cwd", str(tmp_path), "--lead", "qwen", "--once", "hi"])
     with pytest.raises(SystemExit) as err:
         cli.main()
@@ -199,7 +199,7 @@ def test_the_tui_path_does_not_require_a_lead_at_all(monkeypatch, tmp_path):
 
     monkeypatch.setattr(tui_mod, "HexmindApp", FakeApp)
     monkeypatch.setattr(sys, "argv", ["hexmind", "--cwd", str(tmp_path)])
-    monkeypatch.setattr("hexmind.backends.available", lambda m: ["claude", "agy"])
+    monkeypatch.setattr(cli, "available", lambda m: ["claude", "agy"])
 
     cli.main()
 
@@ -212,7 +212,7 @@ def test_once_requires_an_explicit_lead(monkeypatch, tmp_path):
     import hexmind.__main__ as cli
 
     monkeypatch.setattr(sys, "argv", ["hexmind", "--cwd", str(tmp_path), "--once", "hi"])
-    monkeypatch.setattr("hexmind.backends.available", lambda m: ["claude", "agy"])
+    monkeypatch.setattr(cli, "available", lambda m: ["claude", "agy"])
     with pytest.raises(SystemExit) as err:
         cli.main()
     assert "--lead is required" in str(err.value)
@@ -224,7 +224,7 @@ def test_serve_requires_an_explicit_lead(monkeypatch, tmp_path):
 
     called = []
     monkeypatch.setattr(sys, "argv", ["hexmind", "--cwd", str(tmp_path), "--serve"])
-    monkeypatch.setattr("hexmind.backends.available", lambda m: ["claude"])
+    monkeypatch.setattr(cli, "available", lambda m: ["claude"])
     monkeypatch.setattr("hexmind.server", type("S", (), {"run_server": staticmethod(lambda **k: called.append(k))}),
                         raising=False)
     monkeypatch.setattr("hexmind.server", type("S", (), {"run_server": staticmethod(lambda **k: called.append(k))}))

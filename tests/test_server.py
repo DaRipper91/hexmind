@@ -455,5 +455,9 @@ def test_turn_cancel_endpoint(client, mock_server):
         assert cancel_res.json() == {"status": "cancelling"}
         assert task.cancelling() or task.cancelled()
     finally:
+        try:
+            loop.run_until_complete(task)
+        except asyncio.CancelledError:
+            pass
         loop.close()
 

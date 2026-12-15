@@ -66,6 +66,17 @@ def _hermetic_home(tmp_path_factory):
     try:
         yield home
     finally:
+        try:
+            import gc
+            from PySide6.QtWidgets import QApplication
+
+            app = QApplication.instance()
+            if app is not None:
+                app.closeAllWindows()
+                app.processEvents()
+                gc.collect()
+        except ImportError:
+            pass
         for module, name, value in saved:
             setattr(module, name, value)
 

@@ -20,7 +20,8 @@ def test_every_writable_user_path_points_at_a_temporary_directory():
         assert home not in Path(path).parents, f"{module.__name__}.{name} still points into the real home: {path}"
     # The bundled chain and agent directories must still resolve, or every test of `/chains` and
     # `from =` would be looking at an empty world and pass for the wrong reason.
-    assert any("Projects" in str(d) or "site-packages" in str(d) for d in relay.CHAIN_DIRS[1:]), \
+    bundled_chains = Path(relay.__file__).resolve().parent / "chains"
+    assert any(Path(d).resolve() == bundled_chains and Path(d).is_dir() for d in relay.CHAIN_DIRS[1:]), \
         relay.CHAIN_DIRS
     assert relay.CHAIN_DIRS[0] != Path.home() / ".config" / "hexmind" / "chains"
 
