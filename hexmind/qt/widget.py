@@ -106,18 +106,21 @@ _APP: QApplication | None = None
 def _load_agentdeck_items() -> tuple[bool, list]:
     """Try to load agentdeck items. Returns (available, items).
 
-    This is deliberately lazy: if agentdeck is not installed, hexmind operates exactly as before
-    with no degradation — the agentdeck import is wrapped in try/except.
+    This is deliberately lazy: if the optional ``hexmind[deck]`` sibling package
+    (``agentdeck``) is not installed, hexmind operates cleanly without the tab.
+    Runtime load failures after a successful import are logged instead of
+    silently swallowed.
     """
     try:
-        import agentdeck  # type: ignore
-        from agentdeck.model import Item, Kind, load as load_items  # type: ignore
-        from agentdeck.providers import PROVIDERS, resolve_provider  # type: ignore
-        from agentdeck.deck import search as deck_search  # type: ignore
+        from agentdeck.model import load as load_items  # type: ignore
+    except ImportError:
+        return False, []
 
+    try:
         items = load_items()
         return True, items
-    except Exception:  # pragma: no cover - agentdeck not installed
+    except (OSError, ValueError, RuntimeError, TypeError):
+        logger.exception("agentdeck item loader failed")
         return False, []
 
 

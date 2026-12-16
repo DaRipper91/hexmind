@@ -326,6 +326,40 @@ def test_room_survives_an_agentdeck_panel_error(room, monkeypatch):
     assert "Agentdeck" not in tabs and "Team" in tabs
 
 
+def test_load_agentdeck_items_handles_missing_and_runtime_errors(monkeypatch, caplog):
+    import builtins
+    import sys
+    import types
+    from hexmind.qt import widget as W
+
+    real_import = builtins.__import__
+
+    def block_agentdeck(name, *args, **kwargs):
+        if name == "agentdeck" or name.startswith("agentdeck."):
+            raise ImportError(f"No module named {name!r}")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.delitem(sys.modules, "agentdeck", raising=False)
+    monkeypatch.delitem(sys.modules, "agentdeck.model", raising=False)
+    monkeypatch.setattr(builtins, "__import__", block_agentdeck)
+    assert W._load_agentdeck_items() == (False, [])
+
+    # Runtime failure after import must log instead of swallowing silently
+    monkeypatch.setattr(builtins, "__import__", real_import)
+    fake_pkg = types.ModuleType("agentdeck")
+    fake_model = types.ModuleType("agentdeck.model")
+
+    def boom():
+        raise RuntimeError("corrupt inventory")
+
+    fake_model.load = boom  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "agentdeck", fake_pkg)
+    monkeypatch.setitem(sys.modules, "agentdeck.model", fake_model)
+    with caplog.at_level("ERROR"):
+        assert W._load_agentdeck_items() == (False, [])
+    assert any("agentdeck item loader failed" in rec.message for rec in caplog.records)
+
+
 def test_tab_leaves_every_table(room):
     """QTableWidget defaults to tabKeyNavigation=True: Tab cycled cells forever and the room's
     focus chain dead-ended in the Team table."""

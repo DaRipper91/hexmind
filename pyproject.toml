@@ -13,6 +13,10 @@ dependencies = ["textual>=0.80"]
 # the GUI still works without it (the stats tab degrades to the raw ledger plus an install hint).
 # qtawesome and qdarkstyle are the icon set and the base theme, likewise optional at import time.
 qt = ["PySide6>=6.5", "pyqtgraph>=0.13", "numpy>=1.26", "qtawesome>=1.3", "qdarkstyle>=3.2"]
+# Optional sibling integration: enables the Agentdeck inventory tab inside HexmindWidget.
+# Kept separate from `qt` because agentdeck is installed from a local sibling checkout (not PyPI);
+# without it, HexmindWidget cleanly omits the Agentdeck tab.
+deck = ["agentdeck"]
 # `--serve` is a shipped surface (README documents the REST + WebSocket API) and server.py imports
 # fastapi and pydantic at module level. Declaring neither meant a clean `pip install hexmind` gave
 # you a broken --serve, with a ModuleNotFoundError traceback out of the argument parser. Same
