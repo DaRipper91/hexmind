@@ -106,10 +106,11 @@ _APP: QApplication | None = None
 def _load_agentdeck_items() -> tuple[bool, list]:
     """Try to load agentdeck items. Returns (available, items).
 
-    This is deliberately lazy: if the optional ``hexmind[deck]`` sibling package
-    (``agentdeck``) is not installed, hexmind operates cleanly without the tab.
-    Runtime load failures after a successful import are logged instead of
-    silently swallowed.
+    This is deliberately lazy: if the optional sibling package ``agentdeck``
+    (installed alongside hexmind, e.g. ``uv pip install -e ../agentdeck``) is
+    not present, hexmind operates cleanly without the Agentdeck tab. Runtime
+    load failures after a successful import are logged instead of silently
+    swallowed.
     """
     try:
         from agentdeck.model import load as load_items  # type: ignore
