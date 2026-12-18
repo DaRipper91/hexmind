@@ -166,11 +166,13 @@ def test_bundled_model_registry_ships_with_the_package():
     assert (Path(hexmind.__file__).parent / "hexmind.svg").is_file()
 
 
-def test_no_model_is_hardcoded_as_the_default_lead():
+def test_no_model_is_hardcoded_as_the_default_lead(monkeypatch):
+    from hexmind import server as server_mod
     from hexmind.server import HexmindServer
 
+    monkeypatch.setattr(server_mod, "available", lambda names: ["agy", "claude"])  # CI has no agent CLI
     server = HexmindServer(cwd=".")
-    assert server.lead == server.members[0]
+    assert server.lead == server.members[0] == "agy"
 
 
 # ---------- leader selection: no default, and headless surfaces must say so ----------
