@@ -12,6 +12,7 @@ import os
 import secrets
 import time
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, HTTPException
@@ -87,6 +88,22 @@ def validate_token(provided: str, expected: str) -> bool:
 def _b64url(value: str) -> str:
     """Unpadded base64url encoding (RFC 2616 tokens forbid '=')."""
     return base64.urlsafe_b64encode(value.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def load_or_create_token(path: Path) -> str:
+    """The token this user's server and local clients share, created on first use (mode 0600)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        token = path.read_text(encoding="utf-8").strip()
+        if not token:
+            raise SystemExit(f"hexmind: {path} is empty; delete it and start again.") from None
+        return token
+    token = secrets.token_urlsafe(32)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(token)
+    return token
 
 
 def token_to_subprotocol(token: str) -> str:
@@ -594,6 +611,12 @@ def run_server(
     if host not in ("127.0.0.1", "localhost", "::1") and not token:
         raise SystemExit(f"hexmind: refusing to serve on {host} without a token. "
                          "Pass --token or set HEXMIND_TOKEN, or use --host 127.0.0.1.")
+    # Loopback is not a boundary: any web page can POST to 127.0.0.1 and any local user can
+    # connect. So there is always a token.
+    token_file = None
+    if not token:
+        token_file = Path(config.PATH).parent / "server-token"
+        token = load_or_create_token(token_file)
 
     server = HexmindServer(
         cwd=cwd,
@@ -609,6 +632,8 @@ def run_server(
     server._host = host
     server._token = token
     app = create_app(server, token=server._token)
+    if token_file:
+        print(f"🔑 Clients must send the token in {token_file}")
     print(f"🚀 Hexmind server listening on http://{host}:{port} (ws://{host}:{port}/ws/room)")
     print(f"📁 Workspace: {server.cwd}")
     print(f"🤖 Team: {', '.join(server.orch.members)} (Lead: {server.orch.lead})")

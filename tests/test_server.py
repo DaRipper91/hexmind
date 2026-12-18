@@ -461,3 +461,27 @@ def test_turn_cancel_endpoint(client, mock_server):
             pass
         loop.close()
 
+
+
+# -- run_server never serves without a token ----------------------------------------------------
+
+def test_run_server_on_loopback_creates_a_private_token(tmp_path, monkeypatch):
+    import uvicorn
+
+    from hexmind import config, server
+
+    monkeypatch.setattr(config, "PATH", tmp_path / "config.toml")
+    monkeypatch.delenv("HEXMIND_TOKEN", raising=False)
+    served = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: served.append(app))
+    server.run_server(cwd=str(tmp_path))
+    server.run_server(cwd=str(tmp_path))  # the second start reuses the file
+
+    token_file = tmp_path / "server-token"
+    token = token_file.read_text()
+    assert len(token) >= 32 and token_file.stat().st_mode & 0o777 == 0o600
+    assert served[1]._hexmind_server._token == token
+    client = TestClient(served[0])
+    for path in ("/api/approve", "/api/discard", "/api/turn/cancel"):
+        assert client.post(path).status_code == 401
+    assert client.get("/api/status", headers={"Authorization": f"Bearer {token}"}).status_code == 200
