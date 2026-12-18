@@ -166,16 +166,11 @@ def test_bundled_model_registry_ships_with_the_package():
     assert (Path(hexmind.__file__).parent / "hexmind.svg").is_file()
 
 
-def test_default_lead_is_opencode_ultra():
-    """Default leader must be nemotron-ultra (Nemotron 3 Ultra) per OPENCODE-TEAM-PLAN."""
-    from hexmind.core import Orchestrator
+def test_no_model_is_hardcoded_as_the_default_lead():
     from hexmind.server import HexmindServer
 
-    orch = Orchestrator(None, ["nemotron-ultra"])
-    assert orch.lead == "nemotron-ultra"
-
     server = HexmindServer(cwd=".")
-    assert server.lead == "nemotron-ultra"
+    assert server.lead == server.members[0]
 
 
 # ---------- leader selection: no default, and headless surfaces must say so ----------

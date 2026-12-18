@@ -304,3 +304,36 @@ def test_the_scan_count_excludes_models_already_in_the_registry(monkeypatch):
     row = next(l for l in listed.splitlines() if "nemotron-ultra" in l)
     assert row.endswith("asleep |"), f"a curated find must not read as unpromoted: {row}"
     assert "not a member" in listed, "the genuinely new one still does"
+
+
+# -- the OpenCode roster is whatever OpenCode offers --------------------------------------------
+
+def test_opencode_members_come_from_opencode_and_stale_tuning_is_ignored(tmp_path, monkeypatch):
+    import importlib.util
+
+    from hexmind import models
+
+    # conftest stubs opencode_specs for the suite; load a private copy to exercise the real one
+    spec = importlib.util.spec_from_file_location("hexmind_models_real", models.__file__)
+    real = importlib.util.module_from_spec(spec)
+    import sys
+    monkeypatch.setitem(sys.modules, spec.name, real)
+    spec.loader.exec_module(real)
+    listing = "warning: x\nopencode/big-pickle\nkilo-free/nvidia/nemotron:free\n"
+    monkeypatch.setattr(real.shutil, "which", lambda cmd: "/bin/" + cmd)
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: type("R", (), {"stdout": listing})())
+    assert real.Registry._opencode_models() == {"opencode/big-pickle", "kilo-free/nvidia/nemotron:free"}
+    offered = {"opencode/big-pickle"}
+    monkeypatch.setattr(real.Registry, "_opencode_models", staticmethod(lambda: set(offered)))
+    monkeypatch.setattr(real.shutil, "which", lambda cmd: "/bin/" + cmd)
+    user = tmp_path / "models.toml"
+    user.write_text('[models.opencode-gone]\nvariant = ""\n[models.opencode-big-pickle]\nweight = 90\n')
+    monkeypatch.setattr(real, "USER", user)
+
+    registry = real.Registry.load(refresh=True)
+    mine = {n for n, m in registry.models.items() if m.cli == "opencode"}
+    assert mine == {"opencode-big-pickle"}
+    assert registry.get("opencode-big-pickle").weight == 90
+    offered.clear()
+    registry_after = real.Registry.load(refresh=True)
+    assert not [n for n, m in registry_after.models.items() if m.cli == "opencode"]

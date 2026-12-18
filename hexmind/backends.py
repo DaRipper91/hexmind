@@ -274,14 +274,18 @@ class DirectBackend:
 # HexmindBackend/HcomBackend.supports() is the single source of truth for this -- members(),
 # _agent()'s error message and the --backend hcom startup notice all read it, so the exclusion
 # can never drift from the behaviour.
-HCOM_TOOLS = {"claude": "claude", "agy": "antigravity", "codex": "codex", "nemotron-lightning": "opencode",
+_OPENCODE = sorted(n for n, m in REGISTRY.models.items() if m.cli == "opencode")
+# The one member hcom's opencode agent stands for.
+HCOM_OPENCODE = next((n for end in ("nemotron-lightning", "big-pickle") for n in _OPENCODE if n.endswith(end)),
+                     _OPENCODE[0] if _OPENCODE else "opencode")
+HCOM_TOOLS = {"claude": "claude", "agy": "antigravity", "codex": "codex", HCOM_OPENCODE: "opencode",
               "copilot": "copilot", "jules": "jules", "kimi": "kimi"}
 HCOM_MEMBERS = {"claude": "claude", "antigravity": "agy", "gemini": "agy", "codex": "codex",
-                "opencode": "nemotron-lightning", "copilot": "copilot", "jules": "jules", "kimi": "kimi"}
+                "opencode": HCOM_OPENCODE, "copilot": "copilot", "jules": "jules", "kimi": "kimi"}
 # Free opencode models that exist only as distinct -m values behind the one `opencode` tool.
 # Derived, so a newly registered opencode model is excluded by default rather than accidentally
 # appearing in hcom (which would fail at task time with a confusing error).
-HCOM_EXCLUDED = {n for n, m in REGISTRY.models.items() if m.cli == "opencode" and n != "nemotron-lightning"}
+HCOM_EXCLUDED = {n for n, m in REGISTRY.models.items() if m.cli == "opencode" and n != HCOM_OPENCODE}
 
 
 def hcom_unsupported(members: list[str]) -> list[str]:

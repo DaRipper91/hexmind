@@ -216,7 +216,7 @@ class SettingsPage(QWidget):
     def _format_team_label(self) -> str:
         """Format the team label for display."""
         if not self._team:
-            return "(empty — click Select Team…)"
+            return "(everyone available — click Select Team… to narrow)"
         enabled_team = [m for m in self._team if self._enabled_models.get(m, True)]
         if not enabled_team:
             return "(all disabled — click Select Team…)"
@@ -420,15 +420,11 @@ class SettingsPage(QWidget):
         lead_str = lead if lead else ""
         members = self._team
 
-        if not members:
-            self.status.setText("Enter at least one model ID for the default roster.")
-            self.team_button.setFocus()
-            return False
         if len(members) != len(set(members)):
             self.status.setText("Default roster model IDs must be unique.")
             self.team_button.setFocus()
             return False
-        if lead_str and lead_str not in members:
+        if lead_str and members and lead_str not in members:  # empty roster = everyone
             self.status.setText("Default lead must be included in the default roster.")
             self.lead_combo.setFocus()
             return False
