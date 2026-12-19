@@ -567,9 +567,11 @@ with a `ModuleNotFoundError`.
 | `WS /ws/room` | full-duplex event stream: `init`, `message`, `plan`, `task`, `status`, `busy_state` |
 
 > [!WARNING]
-> By default the server binds `127.0.0.1` (loopback only). Any other `--host` (e.g.
-> `0.0.0.0`) refuses to start without a token (`--token` or `HEXMIND_TOKEN`), which is then
-> required on every `/api/` request and on `/ws/room`. CORS is restricted to `localhost:8765` and
+> Every `/api/` request and `/ws/room` needs a token, also on `127.0.0.1` (the default bind):
+> any web page can send requests to loopback. Without `--token` or `HEXMIND_TOKEN`, the server
+> creates one in `~/.config/hexmind/server-token` (mode 0600) and local clients read it there:
+> `curl -H "Authorization: Bearer $(cat ~/.config/hexmind/server-token)" http://127.0.0.1:8765/api/status`
+> Any other `--host` (e.g. `0.0.0.0`) refuses to start unless you set the token yourself. CORS is restricted to `localhost:8765` and
 > `127.0.0.1:8765` by default; the permissive wildcard policy is removed. Agents run
 > with edits auto-accepted, so keep the server on a trusted network or behind a
 > proxy that authenticates. See [`docs/plans/BUILD-PATH.md`](docs/plans/BUILD-PATH.md).
