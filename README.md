@@ -687,7 +687,8 @@ Every backend has the same interface: `await backend.run(agent, prompt, cwd) -> 
 **OpenCode panes.** With `--backend hcom`, each OpenCode model gets its own pane, opened the first time
 it gets work (`opencode mini --model <id>`). Hexmind sends `hi`, then checks OpenCode's session record
 that the right model answered without an error; if not, the pane is closed and gets no work. Panes
-split your current tmux window, or go to a detached session (`tmux attach`). `HEXMIND_HCOM_TERMINAL`
+split your current tmux window, or go to a detached session (`tmux attach`). When Hexmind exits it
+closes the panes it opened and leaves already-running panes alone. `HEXMIND_HCOM_TERMINAL`
 picks another hcom terminal preset, or `headless`. `zai-free` models run one request at a time.
 
 <p align="center"><img src="docs/assets/divider.svg" alt="" width="100%"></p>

@@ -122,8 +122,17 @@ def main() -> None:
                     if first:
                         print(f"      {first}", flush=True)
         orch = Orchestrator(backend, members, args.lead, emit, args.audit, stats)
+
+        async def run_once() -> None:
+            try:
+                await orch.handle(args.once)
+            finally:
+                close = getattr(backend, "close", None)
+                if close is not None:
+                    await close()
+
         try:
-            asyncio.run(orch.handle(args.once))
+            asyncio.run(run_once())
         except KeyboardInterrupt:
             sys.exit(130)
         except Exception as e:
@@ -140,7 +149,12 @@ def main() -> None:
     from .tui import HexmindApp
     app = HexmindApp(backend, members, args.lead, args.backend, audit=args.audit, stats=stats)
     app.orch.approve_plans = args.approve_plans  # set here so tui.py stays untouched
-    app.run()
+    try:
+        app.run()
+    finally:
+        close = getattr(backend, "close", None)
+        if close is not None:
+            asyncio.run(close())
 
 
 if __name__ == "__main__":

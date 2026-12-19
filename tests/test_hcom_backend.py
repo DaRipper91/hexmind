@@ -169,9 +169,12 @@ MEMBER = "big-pickle"  # from the fixture registry: opencode/big-pickle
 class FakePane:
     """hcom and OpenCode's session record, for one pane that registers only after `hi`."""
 
-    def __init__(self, data_home, ran="opencode/big-pickle", error=None, fail_request=None):
+    def __init__(self, data_home, ran="opencode/big-pickle", error=None, fail_request=None, ready=True,
+                 block_launch=False):
         self.calls, self.agents = [], []
-        self.ran, self.error, self.fail_request = ran, error, fail_request
+        self.ran, self.error, self.fail_request, self.ready = ran, error, fail_request, ready
+        self.block_launch = block_launch
+        self.launch_entered = asyncio.Event()
         (data_home / "opencode").mkdir(parents=True)
         self.db = data_home / "opencode" / "opencode.db"
         with sqlite3.connect(self.db) as db:
@@ -202,14 +205,20 @@ class FakePane:
             self.agents.append({"name": "t-luna", "base_name": "luna", "tool": "opencode",
                                 "tag": command[command.index("--tag") + 1], "session_id": "ses_1",
                                 "directory": command[command.index("--dir") + 1],
-                                "status": "blocked", "status_context": "launch_blocked"})
+                                "status": "blocked" if self.ready else "launching",
+                                "status_context": "launch_blocked" if self.ready else ""})
+            if self.block_launch:
+                self.launch_entered.set()
+                await asyncio.Event().wait()
         elif command[:2] == ["term", "inject"]:
-            self.agents[0].update(status="listening", status_context="")
+            for agent in self.agents:
+                if agent.get("name") == command[2]:
+                    agent.update(status="listening", status_context="")
             self.record(self.ran, self.error)
         elif command[0] == "send":
             self.record(self.ran, self.fail_request, asked=command[-1])
         elif command[0] == "kill":
-            self.agents = []
+            self.agents = [a for a in self.agents if a.get("name") != command[1]]
         return FakeProcess(out)
 
 
@@ -264,3 +273,93 @@ def test_an_error_during_a_request_fails_at_once(monkeypatch, tmp_path):
 def test_every_opencode_member_is_supported():
     assert all(HcomBackend.supports(m) for m in ("big-pickle", "nemotron-lightning", "longcat-preview"))
     assert not HcomBackend.supports("qwen")
+
+
+def test_close_kills_only_panes_this_instance_launched_and_is_idempotent(monkeypatch, tmp_path):
+    pane = _pane(monkeypatch, tmp_path)
+    pane.agents.append({"name": "other-tag", "base_name": "other", "tool": "opencode", "tag": "other",
+                        "session_id": "ses_x", "directory": str(tmp_path), "status": "listening"})
+    first = HcomBackend(str(tmp_path))
+    assert asyncio.run(first.run(MEMBER, "ping")) == "PONG"
+    second = HcomBackend(str(tmp_path))
+    assert asyncio.run(second.run(MEMBER, "ping again")) == "PONG"
+
+    asyncio.run(second.close())  # reused the pane, did not launch it
+    assert not [c for c in pane.calls if c[0] == "kill"]
+
+    asyncio.run(first.close())
+    asyncio.run(first.close())
+    assert [c for c in pane.calls if c[0] == "kill"] == [["kill", "t-luna"]]
+    assert any(a.get("name") == "other-tag" for a in pane.agents)
+
+
+def test_a_pane_that_never_becomes_ready_is_still_closed(monkeypatch, tmp_path):
+    pane = _pane(monkeypatch, tmp_path, ready=False)
+    backend = HcomBackend(str(tmp_path), timeout=0.5)
+
+    with pytest.raises(RuntimeError, match="did not become ready"):
+        asyncio.run(backend.run(MEMBER, "ping"))
+
+    asyncio.run(backend.close())
+    assert ["kill", "t-luna"] in pane.calls
+
+
+def test_close_leaves_headless_agents_running(monkeypatch, tmp_path):
+    hcom = FakeHcom()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", hcom.create_process)
+    backend = HcomBackend(str(tmp_path))
+    assert asyncio.run(backend.run("agy", "prompt")) == "first result"
+
+    asyncio.run(backend.close())
+    assert not any(c[0] == "kill" for c in hcom.calls)
+
+
+def test_one_failed_kill_does_not_stop_the_others_or_raise(monkeypatch, tmp_path):
+    backend = HcomBackend(str(tmp_path))
+    tag = backend._tag(MEMBER)
+    backend._launched.update({(tag, backend.cwd), ("other", backend.cwd)})
+    calls = []
+
+    async def command(*args, **kwargs):
+        calls.append(args)
+        if args[:2] == ("list", "--json"):
+            return json.dumps([
+                {"name": "pane-a", "tool": "opencode", "tag": tag, "directory": backend.cwd},
+                {"name": "pane-b", "tool": "opencode", "tag": "other", "directory": backend.cwd},
+            ])
+        if args[1] == "pane-a":
+            raise RuntimeError("pane-a is gone")
+        return "killed"
+
+    monkeypatch.setattr(backend, "_command", command)
+    asyncio.run(backend.close())
+    asyncio.run(backend.close())
+    kills = [c for c in calls if c[0] == "kill"]
+    assert sorted(kills) == [("kill", "pane-a"), ("kill", "pane-b")]
+
+
+def test_a_failed_listing_does_not_raise(monkeypatch, tmp_path):
+    backend = HcomBackend(str(tmp_path))
+    backend._launched.add((backend._tag(MEMBER), backend.cwd))
+
+    async def command(*args, **kwargs):
+        raise RuntimeError("hcom list failed")
+
+    monkeypatch.setattr(backend, "_command", command)
+    asyncio.run(backend.close())
+
+
+def test_close_kills_a_pane_when_the_launch_is_cancelled_after_it_exists(monkeypatch, tmp_path):
+    pane = _pane(monkeypatch, tmp_path, block_launch=True)
+    backend = HcomBackend(str(tmp_path))
+
+    async def run_then_cancel():
+        task = asyncio.create_task(backend.run(MEMBER, "ping"))
+        await pane.launch_entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await backend.close()
+
+    asyncio.run(run_then_cancel())
+    assert ["kill", "t-luna"] in pane.calls

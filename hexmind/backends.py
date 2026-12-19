@@ -360,6 +360,7 @@ class HcomBackend:
         self.timeout = timeout
         self.tag = "hexmind-" + hashlib.sha256(self.cwd.encode()).hexdigest()[:10]
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._launched: set[tuple[str, str]] = set()
 
     async def _command(self, *args: str, cwd: str | None = None, timeout: int | None = None,
                        accepted_returncodes: tuple[int, ...] = (0,)) -> str:
@@ -428,7 +429,12 @@ class HcomBackend:
                 return [a for a in agents if a.get("tag") == tag and a.get("tool") == tool
                         and os.path.abspath(a.get("directory", "")) == cwd]
 
-            if not matching(await self._agents()):
+            launched = not matching(await self._agents())
+            if launched:
+                if pane:
+                    # Record before the launch so a cancel between launch and first listing
+                    # still lets close() find and kill the pane.
+                    self._launched.add((tag, cwd))
                 # --go: without it hcom only previews a launch asked for from inside an AI tool
                 await self._command(
                     "1", tool, *(_pane_terminal() if pane else ["--headless"]), "--go",
@@ -517,6 +523,32 @@ class HcomBackend:
         return await self._command("events", "--wait", str(max(1, self.timeout)), "--type", "message",
                                    "--from", agent.get("base_name", agent["name"]), "--thread", thread,
                                    timeout=self.timeout + 5)
+
+    async def close(self) -> None:
+        """Kill only the OpenCode panes this instance launched. Safe to call twice."""
+        launched, self._launched = self._launched, set()
+        if not launched:
+            return
+        try:
+            agents = await self._agents()
+        except Exception as exc:  # a failed listing must not raise
+            logger.debug("could not list hcom agents to close panes: %s", exc)
+            return
+        names = [
+            a["name"] for a in agents
+            if str(a.get("tool", "")).lower() == "opencode"
+            and (a.get("tag"), os.path.abspath(str(a.get("directory") or ""))) in launched
+            and a.get("name")
+        ]
+        if not names:
+            return
+        results = await asyncio.gather(
+            *(self._command("kill", name, timeout=10) for name in names),
+            return_exceptions=True,
+        )
+        for name, result in zip(names, results):
+            if isinstance(result, Exception):
+                logger.debug("could not stop hcom pane %s: %s", name, result)
 
     async def run(self, agent: str, prompt: str, cwd: str | None = None,
                   schema: dict | None = None) -> str:
