@@ -196,7 +196,7 @@ flowchart TB
     HANDLE --> SRV
 ```
 
-The registry is the only source of truth. Everything the lead reads, every argv the backends run, every colour the TUI shows and the hcom exclusion are all generated from `models.toml` — so a model cannot be described one way in the room and another way in the docs.
+The registry is the only source of truth. Everything the lead reads, every argv the backends run, every colour the TUI shows are all generated from `models.toml` — so a model cannot be described one way in the room and another way in the docs.
 
 ## 🔀 How a request flows
 
@@ -511,7 +511,7 @@ run `/lead NAME`.**
 | flag | default | |
 |---|---|---|
 | `--lead AGENT` | **none** | who plans and summarizes. Required for `--once` and `--serve`; change it later with `/lead` |
-| `--backend direct\|hcom` | `direct` | how agents are run. `hcom` cannot reach the seven non-default opencode models and says so |
+| `--backend direct\|hcom` | `direct` | how agents are run. `hcom` keeps persistent agents, and gives each OpenCode model its own pane (see below) |
 | `--without AGENT` | none | leave a member out (repeatable) |
 | `--with AGENT` | none | add an opt-in member (repeatable) — `qwen`, `qwen-large`, `jules` |
 | `--cwd DIR` | current dir | folder the team works in |
@@ -682,7 +682,13 @@ Every backend has the same interface: `await backend.run(agent, prompt, cwd) -> 
 | backend | status | how it works |
 |---|---|---|
 | **direct** | ✅ default | Hexmind launches each CLI in non-interactive mode itself and sends the prompt on stdin, so prompts of any size work (`claude -p`, `agy` stream-json, `codex exec -`) — except `kimi`, whose `-p` takes the prompt as an argv token instead. Nothing else to install; each call has a 30-minute timeout, and a timed-out process is killed and reaped. |
-| **hcom** | ✅ live-tested with Claude | `--backend hcom`: each model is a persistent, headless [hcom](https://pypi.org/project/hcom/) agent, started the first time it gets work and reused after that (a warm request took under 4 s). Every request runs on its own thread, so replies never mix. Hexmind waits until an agent is ready, and never inherits the hcom identity of whatever launched it. Requires `hcom`. A folder a CLI has never opened stops at that CLI's trust prompt: Hexmind stops the agent and tells you to open the folder once (`cd <folder> && claude`) and accept. |
+| **hcom** | ✅ live-tested with Claude | `--backend hcom`: each model is a persistent [hcom](https://pypi.org/project/hcom/) agent (headless, except OpenCode panes), started the first time it gets work and reused after that (a warm request took under 4 s). Every request runs on its own thread, so replies never mix. Hexmind waits until an agent is ready, and never inherits the hcom identity of whatever launched it. Requires `hcom`. A folder a CLI has never opened stops at that CLI's trust prompt: Hexmind stops the agent and tells you to open the folder once (`cd <folder> && claude`) and accept. |
+
+**OpenCode panes.** With `--backend hcom`, each OpenCode model gets its own pane, opened the first time
+it gets work (`opencode mini --model <id>`). Hexmind sends `hi`, then checks OpenCode's session record
+that the right model answered without an error; if not, the pane is closed and gets no work. Panes
+split your current tmux window, or go to a detached session (`tmux attach`). `HEXMIND_HCOM_TERMINAL`
+picks another hcom terminal preset, or `headless`. `zai-free` models run one request at a time.
 
 <p align="center"><img src="docs/assets/divider.svg" alt="" width="100%"></p>
 
@@ -718,7 +724,7 @@ Shipped here is proven by the suite; next is ordered by dependency. The full map
 - [x] **Relay chains:** saved, imported or lead-designed chains, N in parallel, rotating models, worktrees
 - [x] **Peer audit:** runner-up auditor, bounded revise loop, gated tasks, escalation
 - [x] **Evidence-based rankings:** per-domain track record that drives auditor choice and lead assignments
-- [x] **Model registry:** `models.toml` as the single source of truth; roster prose, argv, colours and the hcom exclusion all generated from it
+- [x] **Model registry:** `models.toml` as the single source of truth; roster prose, argv, colours all generated from it
 - [x] **45 models in `models.toml`** as team members — 43 cloud, 2 local, 37 of them routed through
       opencode; 3 (`jules`, `qwen`, `qwen-large`) are opt-in via `--with`
 - [x] **Live team:** `/sleep` `/wake` `/models` `/model` `/team` and the `TeamScreen` modal — INVARIANT S-1 enforced in the UI, not just the model
@@ -783,7 +789,7 @@ Detailed agent implementation SOPs and preserved hooks architecture are maintain
 - [ ] **Per-model journals**, and the leader's over-provisioning advisor
 - [ ] **The local Ollama models** from the model report, with a per-model `think` flag
 - [ ] **Preference weighting** so the free opencode models are actually favoured
-- [ ] **hcom split-terminal mode:** watch each model work in its own pane
+- [x] **hcom split-terminal mode:** each OpenCode model works in its own tmux pane
 
 <p align="center"><img src="docs/assets/divider.svg" alt="" width="100%"></p>
 
@@ -840,8 +846,8 @@ starts, named `<provider>-<model>` (for example `opencode-big-pickle`). `models.
 other tools, and `~/.config/hexmind/models.toml` can tune any member by name.
 
 For those, `models.toml` is the source of truth. The prose the lead reads is **generated** from
-`best_at` and `avoid_for`, and `DIRECT_CMDS`, `LOCAL_MODELS`, `AGENT_COLOR` and the hcom
-exclusion all derive from it.
+`best_at` and `avoid_for`, and `DIRECT_CMDS`, `LOCAL_MODELS`, `AGENT_COLOR`
+all derive from it.
 
 That is not tidiness. The roster used to be a hand-written dict, and `muse-spark` came to be
 described with *another model's* specialty — repo-wide scanning, which is `longcat-preview`'s

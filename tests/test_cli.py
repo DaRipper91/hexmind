@@ -90,52 +90,12 @@ def test_once_exits_130_on_interrupt(monkeypatch, tmp_path):
     assert err.value.code == 130
 
 
-def test_hcom_notice_lists_the_opencode_models_it_cannot_drive(monkeypatch, tmp_path, capsys):
-    # __main__ binds `available` into its own namespace at import, so patch it there.
-    monkeypatch.setattr(cli, "available", lambda members: ["claude", "nemotron-lightning", "longcat-preview", "muse-spark"])
-    monkeypatch.setattr(sys, "argv", ["hexmind", "--backend", "hcom", "--lead", "claude", "--cwd", str(tmp_path), "--once", "hi"])
-    monkeypatch.setattr(cli, "Orchestrator", lambda *a, **k: type("O", (), {"handle": _noop})())
-
-    cli.main()  # the fake orchestrator succeeds; we only care about the notice printed first
-
-    err = capsys.readouterr().err
-    assert "cannot drive 2 opencode model(s)" in err
-    assert "longcat-preview, muse-spark" in err
-    assert "--backend direct" in err
-    assert "hcom picks a tool, not a model" in err
-
-
-def test_hcom_notice_names_every_excluded_model_when_all_are_present(monkeypatch, tmp_path, capsys):
-    from hexmind.backends import HCOM_EXCLUDED
-
-    monkeypatch.setattr(cli, "available", lambda members: ["claude", "nemotron-lightning", *sorted(HCOM_EXCLUDED)])
-    monkeypatch.setattr(sys, "argv", ["hexmind", "--backend", "hcom", "--cwd", str(tmp_path), "--lead", "claude", "--once", "hi"])
-    monkeypatch.setattr(cli, "Orchestrator", lambda *a, **k: type("O", (), {"handle": _noop})())
-
-    cli.main()
-
-    err = capsys.readouterr().err
-    assert f"cannot drive {len(HCOM_EXCLUDED)} opencode model(s)" in err
-    for name in HCOM_EXCLUDED:
-        assert name in err
-
-
-def test_no_hcom_notice_for_the_direct_backend(monkeypatch, tmp_path, capsys):
-    with pytest.raises(SystemExit):
-        run_main(monkeypatch, ["--lead", "claude", "--once", "hi"], tmp_path)
-    assert "cannot drive" not in capsys.readouterr().err
-
-
 def test_text_only_lead_is_refused_before_anything_starts(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "available", lambda members: ["claude", "qwen"])
     monkeypatch.setattr(sys, "argv", ["hexmind", "--cwd", str(tmp_path), "--lead", "qwen", "--once", "hi"])
     with pytest.raises(SystemExit) as err:
         cli.main()
     assert "text-only" in str(err.value)
-
-
-async def _noop(self, request):
-    return ""
 
 
 def test_install_desktop_action_precedes_roster_checks(monkeypatch, tmp_path, capsys):

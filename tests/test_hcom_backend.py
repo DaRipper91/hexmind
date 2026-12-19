@@ -1,10 +1,11 @@
 import asyncio
 import json
 import os
+import sqlite3
 
 import pytest
 
-from hexmind.backends import HCOM_EXCLUDED, HcomBackend, hcom_unsupported
+from hexmind.backends import HcomBackend
 
 
 class FakeStream:
@@ -160,46 +161,106 @@ def test_timed_out_events_raise_member_timeout(monkeypatch, tmp_path):
         asyncio.run(HcomBackend(str(tmp_path), timeout=3).run("agy", "prompt"))
 
 
-# --- D1: hcom drives a tool, not a model, so the non-default opencode models are unreachable ---
+# --- one pane per OpenCode model -----------------------------------------------------------------
 
-def test_only_the_default_opencode_model_is_reachable_over_hcom():
-    assert HcomBackend.supports("nemotron-lightning") is True
-    non_default = {"nemotron-ultra", "muse-spark", "mimo-flash", "big-pickle",
-                   "ling-flash", "space-bunny", "longcat-preview"}
-    assert non_default <= HCOM_EXCLUDED
-    for member in HCOM_EXCLUDED:
-        assert HcomBackend.supports(member) is False, member
-    assert "nemotron-lightning" not in HCOM_EXCLUDED
+MEMBER = "big-pickle"  # from the fixture registry: opencode/big-pickle
 
 
-def test_excluded_opencode_members_are_never_offered_by_members(monkeypatch, tmp_path):
-    hcom = FakeHcom()
-    hcom.agents = [{"name": "hexmind-opencode", "tool": "opencode", "tag": HcomBackend(str(tmp_path)).tag,
-                    "directory": str(tmp_path), "status": "listening"}]
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", hcom.create_process)
+class FakePane:
+    """hcom and OpenCode's session record, for one pane that registers only after `hi`."""
 
-    members = asyncio.run(HcomBackend(str(tmp_path)).members())
+    def __init__(self, data_home, ran="opencode/big-pickle", error=None, fail_request=None):
+        self.calls, self.agents = [], []
+        self.ran, self.error, self.fail_request = ran, error, fail_request
+        (data_home / "opencode").mkdir(parents=True)
+        self.db = data_home / "opencode" / "opencode.db"
+        with sqlite3.connect(self.db) as db:
+            db.execute("create table session_message (id, session_id, type, data)")
+            db.execute("create table session_part (message_id, type, ordinal, data)")
 
-    assert "nemotron-lightning" in members
-    assert not HCOM_EXCLUDED & set(members)
+    def record(self, ran, error, asked="hi", text="PONG"):
+        provider, _, model = ran.partition("/")
+        data = {"model": {"providerID": provider, "id": model}, "finish": "error" if error else "stop"}
+        if error:
+            data["error"] = {"message": error}
+        with sqlite3.connect(self.db) as db:
+            n = db.execute("select count(*) from session_message").fetchone()[0]
+            for kind, body in (("user", {"text": asked}), ("assistant", data), ("idle", {})):
+                n += 1
+                db.execute("insert into session_message values (?,'ses_1',?,?)", (f"m{n}", kind, json.dumps(body)))
+                if kind == "assistant":
+                    db.execute("insert into session_part values (?,'text',0,?)",
+                               (f"m{n}", json.dumps({"text": text})))
+
+    async def create_process(self, *args, **kwargs):
+        command = list(args[1:])
+        self.calls.append(command)
+        out = ""
+        if command[:2] == ["list", "--json"]:
+            out = json.dumps(self.agents)
+        elif command[0] == "1":
+            self.agents.append({"name": "t-luna", "base_name": "luna", "tool": "opencode",
+                                "tag": command[command.index("--tag") + 1], "session_id": "ses_1",
+                                "directory": command[command.index("--dir") + 1],
+                                "status": "blocked", "status_context": "launch_blocked"})
+        elif command[:2] == ["term", "inject"]:
+            self.agents[0].update(status="listening", status_context="")
+            self.record(self.ran, self.error)
+        elif command[0] == "send":
+            self.record(self.ran, self.fail_request, asked=command[-1])
+        elif command[0] == "kill":
+            self.agents = []
+        return FakeProcess(out)
 
 
-def test_excluded_member_error_names_the_limit_and_the_alternative(monkeypatch, tmp_path):
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", FakeHcom().create_process)
-
-    with pytest.raises(ValueError) as err:
-        asyncio.run(HcomBackend(str(tmp_path))._agent("longcat-preview", str(tmp_path)))
-
-    message = str(err.value)
-    assert "hcom cannot drive 'longcat-preview'" in message
-    assert "hcom selects a tool, not a model" in message
-    assert "--backend direct" in message
+def _pane(monkeypatch, tmp_path, **kw):
+    pane = FakePane(tmp_path / "data", **kw)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("HEXMIND_HCOM_TERMINAL", "tmux")
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", pane.create_process)
+    return pane
 
 
-def test_startup_notice_lists_what_hcom_will_drop():
-    installed = ["claude", "agy", "codex", "nemotron-lightning", "space-bunny", "longcat-preview", "kimi"]
+def test_opencode_member_gets_its_own_pane_on_its_model(monkeypatch, tmp_path):
+    pane = _pane(monkeypatch, tmp_path)
+    backend = HcomBackend(str(tmp_path))
 
-    dropped = hcom_unsupported(installed)
+    assert asyncio.run(backend.run(MEMBER, "ping")) == "PONG"
+    assert asyncio.run(backend.run(MEMBER, "ping again")) == "PONG"
 
-    assert dropped == ["space-bunny", "longcat-preview"]
-    assert "nemotron-lightning" not in dropped  # the default model is still reachable
+    launches = [c for c in pane.calls if c[0] == "1"]
+    assert len(launches) == 1
+    assert launches[0][-3:] == ["mini", "--model", "opencode/big-pickle"]
+    assert "--go" in launches[0] and launches[0][launches[0].index("--terminal") + 1] == "tmux"
+    assert launches[0][launches[0].index("--tag") + 1] != backend.tag
+    assert [c for c in pane.calls if c[0] == "term"] == [["term", "inject", "t-luna", "hi", "--enter"]]
+    send = next(c for c in pane.calls if c[0] == "send")
+    assert "Do not use hcom to reply" in send[-1] and send[send.index("--intent") + 1] == "inform"
+    assert not any(c[0] == "events" for c in pane.calls)
+    assert len(send[send.index("--thread") + 1]) <= 64
+
+
+@pytest.mark.parametrize("kw, message", [
+    ({"error": "Free usage limit reached."}, "Free usage limit reached"),
+    ({"ran": "opencode/other"}, "answered as opencode/other"),
+])
+def test_a_pane_that_fails_roll_call_is_stopped_and_gets_no_work(monkeypatch, tmp_path, kw, message):
+    pane = _pane(monkeypatch, tmp_path, **kw)
+
+    with pytest.raises(RuntimeError, match=message):
+        asyncio.run(HcomBackend(str(tmp_path)).run(MEMBER, "ping"))
+
+    assert any(c[0] == "kill" for c in pane.calls)
+    assert not any(c[0] == "send" for c in pane.calls)
+
+
+def test_an_error_during_a_request_fails_at_once(monkeypatch, tmp_path):
+    _pane(monkeypatch, tmp_path, fail_request="Free usage limit reached.")
+
+    with pytest.raises(RuntimeError, match="Free usage limit reached"):
+        asyncio.run(HcomBackend(str(tmp_path), timeout=30).run(MEMBER, "ping"))
+
+
+def test_every_opencode_member_is_supported():
+    assert all(HcomBackend.supports(m) for m in ("big-pickle", "nemotron-lightning", "longcat-preview"))
+    assert not HcomBackend.supports("qwen")

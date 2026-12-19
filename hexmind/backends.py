@@ -6,6 +6,9 @@
 from __future__ import annotations
 
 import asyncio
+import time
+import sqlite3
+import contextlib
 import hashlib
 import json
 import logging
@@ -20,6 +23,7 @@ from collections.abc import Callable
 
 from .core import REGISTRY
 
+from pathlib import Path
 logger = logging.getLogger(__name__)
 
 # Per-agent argv for a one-shot, non-interactive turn. Prompts go over stdin.
@@ -269,28 +273,83 @@ class DirectBackend:
             return out.decode(errors="replace")
 
 
-# hcom drives one agent per *tool*, and cannot select which model that tool uses. So of the eight
-# free opencode models only the default one (nemotron-lightning) is reachable here; the other seven are direct-only.
-# HexmindBackend/HcomBackend.supports() is the single source of truth for this -- members(),
-# _agent()'s error message and the --backend hcom startup notice all read it, so the exclusion
-# can never drift from the behaviour.
-_OPENCODE = sorted(n for n, m in REGISTRY.models.items() if m.cli == "opencode")
-# The one member hcom's opencode agent stands for.
-HCOM_OPENCODE = next((n for end in ("nemotron-lightning", "big-pickle") for n in _OPENCODE if n.endswith(end)),
-                     _OPENCODE[0] if _OPENCODE else "opencode")
-HCOM_TOOLS = {"claude": "claude", "agy": "antigravity", "codex": "codex", HCOM_OPENCODE: "opencode",
+# Tools hcom runs as one agent each. OpenCode members are not here: each gets its own pane, started
+# on its own model (`opencode mini --model`).
+HCOM_TOOLS = {"claude": "claude", "agy": "antigravity", "codex": "codex",
               "copilot": "copilot", "jules": "jules", "kimi": "kimi"}
 HCOM_MEMBERS = {"claude": "claude", "antigravity": "agy", "gemini": "agy", "codex": "codex",
-                "opencode": HCOM_OPENCODE, "copilot": "copilot", "jules": "jules", "kimi": "kimi"}
-# Free opencode models that exist only as distinct -m values behind the one `opencode` tool.
-# Derived, so a newly registered opencode model is excluded by default rather than accidentally
-# appearing in hcom (which would fail at task time with a confusing error).
-HCOM_EXCLUDED = {n for n, m in REGISTRY.models.items() if m.cli == "opencode" and n != HCOM_OPENCODE}
+                "copilot": "copilot", "jules": "jules", "kimi": "kimi"}
+# Providers whose free tier allows only one request at a time.
+ONE_AT_A_TIME = ("zai-free",)
+ROLL_CALL_SECONDS = 90
 
 
-def hcom_unsupported(members: list[str]) -> list[str]:
-    """Installed members this backend cannot drive, with the reason, for an honest startup notice."""
-    return [m for m in members if m in HCOM_EXCLUDED]
+def _is_opencode(member: str) -> bool:
+    model = REGISTRY.models.get(member)
+    return bool(model and model.cli == "opencode" and model.model)
+
+
+def _pane_terminal() -> list[str]:
+    """Where OpenCode panes open: HEXMIND_HCOM_TERMINAL, else a split of the current tmux window,
+    else a detached tmux session (`tmux attach`), else no terminal at all."""
+    name = os.environ.get("HEXMIND_HCOM_TERMINAL", "")
+    if not name and shutil.which("tmux"):
+        name = "tmux-split" if os.environ.get("TMUX") else "tmux"
+    return ["--terminal", name] if name and name != "headless" else ["--headless"]
+
+
+def _opencode_replies(session_id: str) -> list[dict]:
+    """OpenCode's own record of the assistant turns in a session: model, finish and error."""
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    path = Path(data) / "opencode" / "opencode.db"
+    if not session_id or not path.is_file():
+        return []
+    try:
+        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=2)) as db:
+            rows = db.execute("select data from session_message where session_id=? and type='assistant' "
+                              "order by rowid", (session_id,)).fetchall()
+        return [json.loads(row[0]) for row in rows]
+    except (sqlite3.Error, ValueError) as exc:
+        logger.debug("cannot read the OpenCode session record: %s", exc)
+        return []
+
+
+def _opencode_answer(session_id: str, thread: str) -> tuple[str, str] | None:
+    """(text, error) of the turn that answered the request carrying `thread`, once the session has
+    gone idle. None while the turn is still running."""
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    path = Path(data) / "opencode" / "opencode.db"
+    if not session_id or not path.is_file():
+        return None
+    try:
+        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=2)) as db:
+            rows = db.execute("select id, type, data from session_message where session_id=? "
+                              "order by rowid", (session_id,)).fetchall()
+            start = next((i for i, r in enumerate(rows) if r[1] == "user" and thread in r[2]), None)
+            if start is None:
+                return None
+            after = rows[start + 1:]
+            end = next((i for i, r in enumerate(after) if r[1] == "idle"), None)
+            if end is None:
+                return None
+            turns = [r for r in after[:end] if r[1] == "assistant"]
+            error = _reply_error([json.loads(r[2]) for r in turns])
+            for message_id, _, _ in reversed(turns):
+                parts = db.execute("select data from session_part where message_id=? and type='text' "
+                                   "order by ordinal", (message_id,)).fetchall()
+                text = "".join(json.loads(p[0]).get("text", "") for p in parts).strip()
+                if text:
+                    return text, error
+            return "", error
+    except (sqlite3.Error, ValueError) as exc:
+        logger.debug("cannot read the OpenCode session record: %s", exc)
+        return None
+
+
+def _reply_error(replies: list[dict]) -> str:
+    """The last turn's error message, or '' -- a turn that failed and was then retried is fine."""
+    error = replies[-1].get("error") if replies else None
+    return str(error.get("message") or error.get("type")) if isinstance(error, dict) else ""
 
 
 class HcomBackend:
@@ -335,53 +394,65 @@ class HcomBackend:
 
     @staticmethod
     def supports(member: str) -> bool:
-        """Whether hcom can drive this member. The one source of truth for the opencode exclusion."""
-        return member in HCOM_TOOLS
+        return member in HCOM_TOOLS or _is_opencode(member)
+
+    def _tag(self, member: str) -> str:
+        """One tag per OpenCode member, so each model keeps its own pane."""
+        if not _is_opencode(member):
+            return self.tag
+        return f"{self.tag}-{hashlib.sha256(member.encode()).hexdigest()[:8]}"
 
     async def members(self) -> list[str]:
-        """Model aliases represented by currently available hcom agents.
-
-        Excludes HCOM_EXCLUDED: hcom picks a tool, not a model, so the seven non-default
-        opencode models can never be distinguished from each other here.
-        """
-        found = {HCOM_MEMBERS[a.get("tool", "").lower()] for a in await self._agents()
+        """Model aliases represented by currently running hcom agents."""
+        agents = await self._agents()
+        found = {HCOM_MEMBERS[a.get("tool", "").lower()] for a in agents
                  if a.get("tool", "").lower() in HCOM_MEMBERS}
-        members = [m for m in HCOM_TOOLS if m in found and m not in HCOM_EXCLUDED]
-        if os.environ.get("JULES_API_KEY"):
+        members = [m for m in HCOM_TOOLS if m in found]
+        tags = {a.get("tag") for a in agents}
+        members += [m for m in REGISTRY.models if _is_opencode(m) and self._tag(m) in tags]
+        if os.environ.get("JULES_API_KEY") and "jules" not in members:
             members.append("jules")
         return members
 
-    async def _agent(self, member: str, cwd: str) -> tuple[str, str]:
+    async def _agent(self, member: str, cwd: str) -> dict:
         if not self.supports(member):
-            excluded = ", ".join(sorted(HCOM_EXCLUDED))
-            raise ValueError(f"hcom cannot drive '{member}': hcom selects a tool, not a model, so the "
-                             f"non-default opencode models are direct-backend only ({excluded}). "
-                             f"Run with --backend direct to use them.")
+            raise ValueError(f"hcom cannot drive '{member}'. Run with --backend direct to use it.")
         cwd = os.path.abspath(cwd)
         lock = self._locks.setdefault((member, cwd), asyncio.Lock())
         async with lock:
-            tool = HCOM_TOOLS[member]
+            pane = _is_opencode(member)
+            tool = "opencode" if pane else HCOM_TOOLS[member]
+            tag = self._tag(member)
 
             def matching(agents: list[dict]) -> list[dict]:
-                return [a for a in agents if a.get("tag") == self.tag and a.get("tool") == tool
+                return [a for a in agents if a.get("tag") == tag and a.get("tool") == tool
                         and os.path.abspath(a.get("directory", "")) == cwd]
 
-            agents = matching(await self._agents())
-            if not agents:
-                await self._command("1", tool, "--headless", "--tag", self.tag, "--dir", cwd,
-                                    "--hcom-system-prompt",
-                                    f"You are the persistent {member} agent in a Hexmind team. "
-                                    "Respond to each incoming Hexmind request with its result.",
-                                    timeout=min(self.timeout, 60), accepted_returncodes=(0, 2))
+            if not matching(await self._agents()):
+                # --go: without it hcom only previews a launch asked for from inside an AI tool
+                await self._command(
+                    "1", tool, *(_pane_terminal() if pane else ["--headless"]), "--go",
+                    "--tag", tag, "--dir", cwd, "--hcom-system-prompt",
+                    f"You are the persistent {member} agent in a Hexmind team. "
+                    "Respond to each incoming Hexmind request with its result.",
+                    *(["mini", "--model", REGISTRY.models[member].model] if pane else []),
+                    timeout=min(self.timeout, ROLL_CALL_SECONDS), accepted_returncodes=(0, 2))
 
-            deadline = asyncio.get_running_loop().time() + min(self.timeout, 60)
+            deadline = asyncio.get_running_loop().time() + min(self.timeout, ROLL_CALL_SECONDS)
             agent = None
+            greeted = False
             while asyncio.get_running_loop().time() < deadline:
                 agents = matching(await self._agents())
                 if agents:
                     agent = agents[-1]
-                    if agent.get("status") == "blocked":
-                        name = agent.get("name", member)
+                    name = agent.get("name", member)
+                    status = agent.get("status")
+                    if pane and status == "blocked" and agent.get("status_context") == "launch_blocked":
+                        # OpenCode registers on its first message, so send it one.
+                        if not greeted:
+                            await self._command("term", "inject", name, "hi", "--enter", timeout=10)
+                            greeted = True
+                    elif status == "blocked" and not pane:
                         message = (
                             f"{member} agent {name} is waiting for approval (usually the folder-trust prompt in a "
                             f"folder that the CLI has never opened). Open it once yourself: "
@@ -392,13 +463,60 @@ class HcomBackend:
                         except RuntimeError as e:
                             raise RuntimeError(f"{message} Stopping the blocked agent also failed: {e}") from e
                         raise RuntimeError(message)
-                    if agent.get("status") in {"listening", "active"}:
-                        return agent["name"], agent.get("base_name", agent["name"])
+                    elif status in {"listening", "active"}:
+                        if greeted:
+                            await self._roll_call(member, agent, deadline)
+                        return agent
                 await asyncio.sleep(0.25)
             if agent:
                 raise RuntimeError(f"hcom {member} agent {agent.get('name')} did not become ready "
                                    f"(status: {agent.get('status', 'unknown')})")
             raise RuntimeError(f"hcom did not start a {member} agent for {cwd}")
+
+    async def _roll_call(self, member: str, agent: dict, deadline: float) -> None:
+        """Check the answer to `hi`: the right model, and no error. The record is asked rather than
+        the model, which can misname itself."""
+        want = REGISTRY.models[member].model
+        while asyncio.get_running_loop().time() < deadline:
+            replies = _opencode_replies(agent.get("session_id", ""))
+            if replies and (replies[-1].get("finish") or replies[-1].get("error")):
+                ran = replies[-1].get("model") or {}
+                got = f"{ran.get('providerID')}/{ran.get('id')}"
+                problem = _reply_error(replies) or (f"answered as {got}, not {want}" if got != want else "")
+                if not problem:
+                    return
+                await self._command("kill", agent["name"], timeout=10)
+                raise RuntimeError(f"{member} failed its roll call: {problem}")
+            await asyncio.sleep(0.5)
+        logger.warning("%s: no session record to check its model against", member)
+
+    async def _wait_for_reply(self, member: str, agent: dict, thread: str) -> str:
+        """Wait for the pane's turn to finish and take its answer from OpenCode's own record, so
+        the model never has to run a command to reply."""
+        deadline = asyncio.get_running_loop().time() + self.timeout
+        while asyncio.get_running_loop().time() < deadline:
+            answer = _opencode_answer(agent.get("session_id", ""), thread)
+            if answer:
+                text, error = answer
+                if error or not text:
+                    raise RuntimeError(f"{member}: {error or 'ended its turn without an answer'}")
+                return json.dumps({"data": {"text": text}})
+            await asyncio.sleep(1)
+        raise RuntimeError(f"{member} did not reply within {self.timeout}s")
+
+    async def _ask(self, member: str, prompt: str, cwd: str) -> str:
+        agent = await self._agent(member, cwd)
+        thread = f"{self.tag}-{uuid.uuid4().hex[:16]}"  # hcom caps names at 64 characters
+        pane = _is_opencode(member)
+        if pane:  # hcom's bootstrap asks agents to answer with `hcom send`; free models fumble that
+            prompt += f"\n\nAnswer here in plain text. Do not use hcom to reply. (ref {thread})"
+        await self._command("send", f"@{agent['name']}", "--intent", "inform" if pane else "request",
+                            "--thread", thread, "--from", "hexmind", "--", prompt)
+        if pane:
+            return await self._wait_for_reply(member, agent, thread)
+        return await self._command("events", "--wait", str(max(1, self.timeout)), "--type", "message",
+                                   "--from", agent.get("base_name", agent["name"]), "--thread", thread,
+                                   timeout=self.timeout + 5)
 
     async def run(self, agent: str, prompt: str, cwd: str | None = None,
                   schema: dict | None = None) -> str:
@@ -407,13 +525,11 @@ class HcomBackend:
             return await run_jules(prompt, cwd or self.cwd)
         if agent in LOCAL_MODELS:  # local models are not hcom agents; call Ollama directly
             return await run_local(agent, prompt, self.timeout)
-        agent_name, event_from = await self._agent(agent, cwd or self.cwd)
-        thread = f"{self.tag}-{agent}-{uuid.uuid4().hex[:16]}"
-        await self._command("send", f"@{agent_name}", "--intent", "request", "--thread", thread,
-                            "--from", "hexmind", "--", prompt)
-        raw = await self._command("events", "--wait", str(max(1, self.timeout)), "--type", "message",
-                                  "--from", event_from, "--thread", thread,
-                                  timeout=self.timeout + 5)
+        model = REGISTRY.models.get(agent)
+        provider = model.model.partition("/")[0] if _is_opencode(agent) else ""
+        key = ("provider", provider) if provider in ONE_AT_A_TIME else None
+        async with self._locks.setdefault(key, asyncio.Lock()) if key else contextlib.nullcontext():
+            raw = await self._ask(agent, prompt, cwd or self.cwd)
         try:
             event = json.loads(raw)
         except json.JSONDecodeError as e:
