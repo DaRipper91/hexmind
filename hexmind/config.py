@@ -2,8 +2,8 @@
 
 Governed by Phase 1 of the Flagship GUI Roadmap:
 [room]
-lead = "nemotron-lightning"                  # default lead model ID or empty
-members = ["nemotron-lightning", "big-pickle"]
+lead = ""                  # default lead model ID or empty
+members = []               # e.g. ["claude", "opencode-big-pickle"]
 audit = true               # default peer audit toggle
 theme = "measured-dark"    # UI theme
 
@@ -18,18 +18,8 @@ threshold_seconds = 30     # only notify if turn took longer than 30s
 
 [models]
 # model-name = true/false  (enabled state controls UI visibility)
-# Only free OpenCode models that opencode offers are enabled by default.
-# claude-code, agy, codex and other paid/non-opencode tools are disabled.
-beam-free = true
-big-pickle = true
-deepseek-v4-1-flash-free = true
-glm-5-3-flash-free = true
-longcat-preview = true
-mimo-flash = true
-nemotron-3-5-super-vl-free = true
-nemotron-lightning = true
-nemotron-ultra = true
-space-bunny = true
+claude = true
+opencode-big-pickle = false
 """
 from __future__ import annotations
 
@@ -45,8 +35,8 @@ PATH: str | Path = os.path.expanduser("~/.config/hexmind/config.toml")
 
 @dataclass
 class RoomDefaults:
-    lead: str = "nemotron-lightning"
-    members: list[str] = field(default_factory=lambda: ["nemotron-lightning", "big-pickle"])
+    lead: str = ""
+    members: list[str] = field(default_factory=list)
     audit: bool = True
     theme: str = "measured-dark"
     # "system" follows the desktop font; a number is the GUI's base text size in px.

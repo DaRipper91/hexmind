@@ -835,7 +835,11 @@ hexmind/
 
 ### Why the roster is a data file
 
-`models.toml` is the single source of truth. The prose the lead reads is **generated** from
+OpenCode members are not listed anywhere: they are whatever `opencode models` offers when Hexmind
+starts, named `<provider>-<model>` (for example `opencode-big-pickle`). `models.toml` covers the
+other tools, and `~/.config/hexmind/models.toml` can tune any member by name.
+
+For those, `models.toml` is the source of truth. The prose the lead reads is **generated** from
 `best_at` and `avoid_for`, and `DIRECT_CMDS`, `LOCAL_MODELS`, `AGENT_COLOR` and the hcom
 exclusion all derive from it.
 
@@ -847,7 +851,7 @@ without touching Python:
 
 ```toml
 # ~/.config/hexmind/models.toml
-[models.mimo-flash]
+[models.opencode-mimo-v2-6-flash-free]
 label = "My MiMo"
 best_at = "only the narrow-mode layout work I care about"
 avoid_for = "anything touching the chat log"

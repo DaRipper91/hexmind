@@ -156,6 +156,26 @@ def discover() -> list[dict]:
     return sorted(found.values(), key=lambda e: e["model"])
 
 
+_opencode_ids: set[str] | None = None
+
+
+def opencode_specs(refresh: bool = False) -> dict[str, dict]:
+    """A registry table for every model OpenCode offers, keyed by member name. Asked once per
+    process; `refresh` asks again. OpenCode being absent or failing means no members."""
+    global _opencode_ids
+    if refresh or _opencode_ids is None:
+        _opencode_ids = Registry._opencode_models()
+    specs = {}
+    for model_id, name in assign_slugs(list(_opencode_ids)).items():
+        specs[name] = {
+            "label": model_id, "model": model_id, "cli": "opencode", "verify": "path",
+            "tier": "cloud", "best_at": f"general work (OpenCode model {model_id})",
+            "color": DISCOVERED_COLORS[int(hashlib.sha1(model_id.encode()).hexdigest(), 16)
+                                       % len(DISCOVERED_COLORS)],
+        }
+    return specs
+
+
 def align_entries(entries: list[dict], models: dict[str, Model]) -> list[dict]:
     """Reuse the registry's own name for a find that is already a member.
 
@@ -249,7 +269,7 @@ class Registry:
 
     # ---------- loading ----------
     @classmethod
-    def load(cls, paths: list[Path] | None = None) -> "Registry":
+    def load(cls, paths: list[Path] | None = None, refresh: bool = False) -> "Registry":
         """The first path is the base registry and must exist; later paths are optional overlays.
 
         Bundled first, then the user's overrides, so a user table wins per model. A missing *base*
@@ -262,7 +282,8 @@ class Registry:
             raise ValueError("no model registry paths given")
         if not chain[0].is_file():
             raise FileNotFoundError(f"model registry not found: {chain[0]}")
-        merged: dict[str, dict] = {}
+        # The default roster also holds whatever OpenCode offers; explicit paths stay just files.
+        merged: dict[str, dict] = opencode_specs(refresh) if paths is None else {}
         sources = []
         for path in chain:
             if not path.is_file():
@@ -270,6 +291,8 @@ class Registry:
             data = tomllib.loads(path.read_text())
             sources.append(path)
             for name, spec in data.get("models", {}).items():
+                if name not in merged and "cli" not in spec and "tier" not in spec:
+                    continue  # tuning for a model that is no longer offered
                 merged[name] = {**merged.get(name, {}), **spec} if name in merged else spec
         models = {}
         for name, spec in merged.items():
@@ -290,7 +313,7 @@ class Registry:
         rebinding the global would leave every one of them pointing at the old models dict — and a
         model that is in the registry but not in the module that already derived its prompt line is
         worse than one that is absent, because the failure shows up as a KeyError mid-task."""
-        fresh = Registry.load(paths)
+        fresh = Registry.load(paths, refresh=True)
         before = dict(self.models)
         self.models.clear()
         self.models.update(fresh.models)
@@ -388,7 +411,7 @@ class Registry:
             return set()
         # Match provider/model shape (e.g. "anthropic/claude-sonnet-4-20250514"),
         # stripping any warning or header lines the CLI may emit.
-        _model_re = re.compile(r"^[\w.-]+/[\w:.-]+$")
+        _model_re = re.compile(r"^[\w.-]+(/[\w:.-]+)+$")  # provider/vendor/model too
         return {line.strip() for line in out.stdout.splitlines() if _model_re.match(line.strip())}
 
     def available(self) -> list[str]:
@@ -408,7 +431,7 @@ class Registry:
             if ok and m.cli == "opencode":
                 if opencode is None:
                     opencode = self._opencode_models()
-                ok = not opencode or m.model in opencode
+                ok = m.model in opencode
             if ok:
                 found.append(name)
         return self.by_weight(found)

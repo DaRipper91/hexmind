@@ -392,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
         not args.without
         and not args.with_
         and isinstance(configured_members, list)
+        and configured_members  # empty means everyone available
         and all(isinstance(member, str) for member in configured_members)
     ):
         default_members = configured_members

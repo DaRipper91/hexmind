@@ -37,8 +37,8 @@ def page(qapp, config_path):
 def test_settings_page_loads_schema_defaults(page):
     # Lead combo should have "(no lead — parallel turn)" as first item
     assert page.lead_combo.itemText(0) == "(no lead — parallel turn)"
-    # Default lead is nemotron-lightning (first free opencode model)
-    assert page.lead_combo.currentData() == "nemotron-lightning"
+    # No model is assumed to exist, so there is no default lead
+    assert not page.lead_combo.currentData()
     # Team should default to RoomDefaults
     assert page._team == config.RoomDefaults().members
     assert page.audit_checkbox.isChecked() is config.RoomDefaults().audit
@@ -83,7 +83,7 @@ def test_settings_page_saves_all_configured_preferences(page, config_path):
     assert "Changes apply to new GUI sessions" in page.status.text()
 
 
-@pytest.mark.parametrize("team, message", [([], "at least one"), (["nemotron-lightning", "nemotron-lightning"], "unique")])
+@pytest.mark.parametrize("team, message", [(["nemotron-lightning", "nemotron-lightning"], "unique")])
 def test_settings_page_rejects_invalid_rosters(page, team, message):
     page._team = team
     page._populate_lead_combo()
@@ -91,6 +91,14 @@ def test_settings_page_rejects_invalid_rosters(page, team, message):
 
     assert page.save() is False
     assert message in page.status.text()
+
+
+def test_an_empty_roster_saves_and_means_everyone(page, config_path):
+    page._team = []
+    page._populate_lead_combo()
+    page._update_team_label()
+    assert page.save()
+    assert config.get_defaults(config_path).members == []
 
 
 def test_settings_page_rejects_a_lead_outside_the_default_roster(page):
@@ -172,7 +180,7 @@ def test_settings_page_can_restore_defaults_without_saving(page):
     page.reset_to_defaults()
 
     # Default lead is nemotron-lightning, not "(no lead)"
-    assert page.lead_combo.currentData() == "nemotron-lightning"
+    assert not page.lead_combo.currentData()
     assert page._team == config.RoomDefaults().members
     assert page.audit_checkbox.isChecked() is config.RoomDefaults().audit
     assert page.server_host_input.text() == config.ServerDefaults().host

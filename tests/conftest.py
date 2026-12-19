@@ -23,9 +23,19 @@ unreachable, and `available_models` below is the supported way to do it.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from hexmind import config, models
+
+# The shipped registry holds no OpenCode models; they come from the machine. Tests get a fixed
+# roster instead, set before `core` builds REGISTRY.
+models.BUNDLED = Path(__file__).parent / "fixtures" / "models.toml"
+models.opencode_specs = lambda refresh=False: {}
+# models.py coloured the roster at import, before the lines above; redo it from the fixture.
+models.AGENT_COLOR.clear()
+models.AGENT_COLOR.update(models.Registry.load().colors(), you="bold white")
 from hexmind.core import REGISTRY
 
 
