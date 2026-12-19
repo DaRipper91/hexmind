@@ -303,14 +303,21 @@ class _Room(QThread):
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
+                close = getattr(self.orch.backend, "close", None)
+                if close is not None:
+                    try:
+                        await close()
+                    except Exception:
+                        logger.exception("backend close failed")
                 asyncio.get_running_loop().stop()
             try:
                 asyncio.run_coroutine_threadsafe(_shutdown(), loop)
             except RuntimeError:  # closed between the check and the call
                 pass
         if self.isRunning():
-            # Long enough for every group to get SIGTERM, its grace period, then SIGKILL.
-            timeout_ms = int((TERMINATE_GRACE_SECONDS + 1.5) * 1000)
+            # Long enough for every group to get SIGTERM, its grace period, then SIGKILL, plus
+            # the hcom kill timeout (10s) so launched panes are closed before the wait ends.
+            timeout_ms = int((TERMINATE_GRACE_SECONDS + 1.5 + 10) * 1000)
             if not self.wait(timeout_ms):
                 logger.warning("_Room thread did not finish within %d ms; it may be stuck", timeout_ms)
 

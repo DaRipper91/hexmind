@@ -11,6 +11,7 @@ import logging
 import os
 import secrets
 import time
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -418,7 +419,19 @@ class HexmindServer:
 
 
 def create_app(server: HexmindServer, token: str | None = None) -> FastAPI:
-    app = FastAPI(title="Hexmind API & Realtime Room", version="0.1.0")
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            yield
+        finally:
+            close = getattr(getattr(server, "backend", None), "close", None)
+            if close is not None:
+                try:
+                    await close()
+                except Exception:
+                    logger.exception("backend close failed")
+
+    app = FastAPI(title="Hexmind API & Realtime Room", version="0.1.0", lifespan=lifespan)
     app._hexmind_server = server
     if token is not None:
         server._token = token

@@ -463,6 +463,21 @@ def test_turn_cancel_endpoint(client, mock_server):
 
 
 
+def test_leaving_the_app_closes_the_backend(mock_server, tmp_path):
+    closed = []
+
+    class ClosingBackend(FakeBackend):
+        async def close(self):
+            closed.append(True)
+
+    mock_server.backend = ClosingBackend(str(tmp_path))
+    app = create_app(mock_server)
+    with TestClient(app) as client:
+        assert client.get("/api/status").status_code == 200
+        assert closed == []
+    assert closed == [True]
+
+
 # -- run_server never serves without a token ----------------------------------------------------
 
 def test_run_server_on_loopback_creates_a_private_token(tmp_path, monkeypatch):
